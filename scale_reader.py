@@ -1,6 +1,7 @@
 """Serial scale reader implementation with reconnect and status reporting."""
 
 import logging
+import math
 import os
 import re
 import time
@@ -14,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 # One complete frame, e.g. "+0012.45kg" or "ST,GS,+0012.45kg".
 FRAME_PATTERN = re.compile(
-    r"(?:(?P<state>ST|US|OL),(?:GS|NT),)?\s*(?P<weight>[+-]?\s*\d+(?:\.\d+)?)\s*kg",
+    r"(?:(?P<state>ST|US|OL),(?:GS|NT),)?\s*(?P<weight>[+-]? *\d+(?:\.\d+)?)\s*kg",
     re.IGNORECASE,
 )
 MAX_BUFFER = 256
@@ -31,8 +32,9 @@ class ScaleReader:
         max_age: float = 3.0,
         max_weight: float = 500.0,
     ):
-        if timeout <= 0:
-            raise ValueError("timeout must be greater than 0")
+        for name, value in (("timeout", timeout), ("max_age", max_age), ("max_weight", max_weight)):
+            if not (math.isfinite(value) and value > 0):
+                raise ValueError(f"{name} must be a positive finite number")
         self.port = port
         self.baudrate = baudrate
         self.timeout = timeout
@@ -73,6 +75,8 @@ class ScaleReader:
         # The first frame after opening may have lost its leading digits.
         self._buffer = b""
         self._discard_next = True
+        if (self.last_error or "").startswith("Failed to connect"):
+            self.last_error = None
         logger.info("Connected to scale on %s", self.port)
         return True
 
@@ -87,7 +91,7 @@ class ScaleReader:
         weight = float(match["weight"].replace(" ", ""))
         if not 0 <= weight <= self.max_weight:
             return None
-        return weight
+        return weight + 0.0  # turns -0.0 into 0.0
 
     def feed(self, chunk: bytes):
         """Buffer raw bytes and handle every frame terminated by CR or LF."""

@@ -106,10 +106,12 @@ def get_weight():
 )
 def health(response: Response):
     """Endpoint للفحص السريع (هل الخدمة تعمل؟)."""
+    # Status first: a disconnect between the two reads then shows as degraded, never ok.
+    status = scale_reader.get_status()
     healthy = scale_reader.get_latest_data()["weight"] is not None
     if not healthy:
         response.status_code = 503
-    return {"status": "ok" if healthy else "degraded", **scale_reader.get_status()}
+    return {"status": "ok" if healthy else "degraded", **status}
 
 
 # لتشغيل الخادم: uvicorn api:app --host 127.0.0.1 --port 8000

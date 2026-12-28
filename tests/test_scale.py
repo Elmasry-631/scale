@@ -49,7 +49,7 @@ class ParserTests(unittest.TestCase):
     def test_rejects_bad_frames(self):
         reader = ScaleReader()
         for frame in (b"1_2kg", b"1kg2", b"US,GS,+0012.45kg", b"OL,GS,+0012.45kg",
-                      b"-0001.20kg", b"501kg", b"nankg", b"12.45", b"\xff12kg", b""):
+                      b"-0001.20kg", b"+\t12kg", b"501kg", b"nankg", b"12.45", b"\xff12kg", b""):
             self.assertIsNone(reader.parse_weight(frame), frame)
 
 
@@ -80,11 +80,28 @@ class StreamTests(unittest.TestCase):
         time.sleep(0.1)
         self.assertIsNone(self.weight(reader))
 
+    def test_non_finite_limits_are_refused(self):
+        for name in ("timeout", "max_age", "max_weight"):
+            for value in (float("nan"), float("inf"), 0):
+                with self.assertRaises(ValueError, msg=f"{name}={value}"):
+                    ScaleReader(**{name: value})
+
+    def test_negative_zero_is_plain_zero(self):
+        self.assertEqual(str(ScaleReader().parse_weight(b"-0.00kg")), "0.0")
+
+    def test_reconnect_clears_connect_error(self):
+        reader = ScaleReader()
+        reader.last_error = "Failed to connect: busy"
+        with mock.patch("serial.Serial"):
+            reader.connect()
+        self.assertIsNone(reader.last_error)
+
     def test_endless_line_is_dropped(self):
         reader = synced_reader()
         reader.feed(b"x" * 300)
-        reader.feed(b"12kg\r")
-        self.assertIsNone(self.weight(reader))
+        self.assertEqual(reader._buffer, b"")
+        reader.feed(b"tail\r12kg\r")
+        self.assertEqual(self.weight(reader), 12.0)
 
 
 class ReconnectTests(unittest.TestCase):
@@ -116,7 +133,8 @@ class ApiTests(unittest.TestCase):
     @mock.patch.object(api, "API_KEY", "")
     def test_status_codes(self):
         self.assertEqual(self.client.get("/api/weight").status_code, 503)
-        self.assertEqual(self.client.get("/api/health").json()["status"], "degraded")
+        degraded = self.client.get("/api/health")
+        self.assertEqual((degraded.status_code, degraded.json()["status"]), (503, "degraded"))
         self.reader.feed(b"12kg\r")
         self.assertEqual(self.client.get("/api/weight").json()["weight"], 12.0)
         self.assertEqual(self.client.get("/api/health").status_code, 200)
