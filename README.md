@@ -14,7 +14,8 @@ Simple FastAPI service that reads weight values from a serial-connected scale an
 
 - `api.py`: FastAPI app, CORS settings, startup/shutdown lifecycle, API models/endpoints.
 - `scale_reader.py`: Serial communication logic, parsing, retries, thread-safe latest state.
-- `requirements.txt`: Python dependencies.
+- `requirements.txt`: Dependency ranges; `requirements.lock`: pinned versions.
+- `tests/`: Unit tests (no hardware needed).
 - `.env.example`: Sample environment configuration.
 - `api.bat`: Windows helper to run uvicorn.
 
@@ -25,19 +26,23 @@ Simple FastAPI service that reads weight values from a serial-connected scale an
 Install dependencies:
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements.lock
 ```
 
 ## Configuration
 
-The service is configured by environment variables:
+The service is configured by environment variables, or a `.env` file next to `api.py`
+(real environment variables take precedence):
 
 | Variable | Default | Description |
 |---|---|---|
 | `SCALE_PORT` | `COM5` | Serial port where scale is connected |
 | `SCALE_BAUDRATE` | `9600` | Serial baudrate |
 | `SCALE_TIMEOUT` | `1` | Serial read timeout (seconds) |
-| `CORS_ORIGINS` | `*` | Comma-separated allowed origins |
+| `SCALE_MAX_AGE` | `3` | Seconds before a reading is stale |
+| `SCALE_MAX_WEIGHT` | `500` | Highest accepted weight (kg) |
+| `SCALE_API_KEY` | empty | If set, required in the `X-API-Key` header |
+| `CORS_ORIGINS` | empty | Comma-separated allowed browser origins |
 
 ### Quick setup
 
@@ -60,7 +65,7 @@ export CORS_ORIGINS=http://localhost:3000,https://your-odoo-domain.com
 ### Linux/macOS
 
 ```bash
-uvicorn api:app --reload --host 0.0.0.0 --port 8000
+uvicorn api:app --host 127.0.0.1 --port 8000
 ```
 
 ### Windows
@@ -69,11 +74,14 @@ uvicorn api:app --reload --host 0.0.0.0 --port 8000
 api.bat
 ```
 
+It listens on `127.0.0.1` only. For network access set `SCALE_API_KEY`, then set
+`SCALE_API_HOST=0.0.0.0` as a Windows environment variable (it is not read from `.env`).
+
 ## API Endpoints
 
 ### `GET /api/weight`
 
-Returns the latest parsed scale reading.
+Returns the current stable reading. Send `X-API-Key` when `SCALE_API_KEY` is set (401 otherwise).
 
 #### Success response
 
@@ -85,7 +93,7 @@ Returns the latest parsed scale reading.
 }
 ```
 
-#### Pending response (no reading yet)
+#### `503`: no fresh stable reading
 
 ```json
 {
@@ -95,13 +103,13 @@ Returns the latest parsed scale reading.
 
 ### `GET /api/health`
 
-Returns process/runtime state.
+`200` with `"status": "ok"` when a fresh reading exists, otherwise `503` with `"degraded"`.
 
 #### Example response
 
 ```json
 {
-  "status": "ok",
+  "status": "degraded",
   "running": true,
   "serial_connected": false,
   "port": "COM5",
@@ -112,6 +120,9 @@ Returns process/runtime state.
 
 ## Operational Notes
 
+- Frames must end with CR or LF and look like `+0012.45kg`, optionally prefixed `ST,GS,`.
+  Unstable (`US`), overload (`OL`), negative and unreadable frames clear the current weight.
+- A scale that only sends on demand (print key) needs a larger `SCALE_MAX_AGE`.
 - `last_error` is useful for troubleshooting hardware/port issues without opening logs.
 - The reader thread starts with application startup and stops on shutdown.
 - If serial connection drops, the reader retries in the background.
@@ -135,6 +146,13 @@ pip install -r requirements.txt
 ### CORS issues from frontend/Odoo
 
 Set explicit origins in `CORS_ORIGINS` (comma-separated) instead of wildcard.
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m unittest discover -s tests
+```
 
 ## Security & Deployment Recommendations
 
